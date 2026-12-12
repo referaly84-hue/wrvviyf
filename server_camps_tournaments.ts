@@ -247,6 +247,7 @@ export interface CampsTournamentsContext {
   invalidateAgg?: () => void;
   onFixturesScheduleChanged?: (fixtureIds: string[]) => void;
   deleteMatch?: (id: string) => void;
+  notifyTournamentInviteTg?: (trn: any, teamIds: string[]) => number;
 }
 
 export const CAMP_DESTINATIONS: CampDestinationPreset[] = [
@@ -4101,6 +4102,7 @@ export function registerCampsAndTournamentsRoutes(app: Express, ctx: CampsTourna
     const nowIso = new Date().toISOString();
     let added = 0;
     let addedAccepted = 0;
+    const invitedPendingIds: string[] = [];
     for (const tid of ids) {
       if (trn.invitations[tid]) continue;
       const owned = ctx.isClubOwned(tid);
@@ -4115,6 +4117,7 @@ export function registerCampsAndTournamentsRoutes(app: Express, ctx: CampsTourna
       };
       if (auto) addedAccepted++;
       if (!auto) {
+        invitedPendingIds.push(tid);
         pushClubNotification(db, ctx.uid, tid, {
           type: "tournament_invite",
           subtype: "invited",
@@ -4131,8 +4134,26 @@ export function registerCampsAndTournamentsRoutes(app: Express, ctx: CampsTourna
     if (addedAccepted > 0 && trn.status === "scheduled") {
       adaptResult = adaptTournamentScheduleAfterMembershipChange(ctx, trn);
     }
+    const tgInvitedCount = ctx.notifyTournamentInviteTg?.(trn, invitedPendingIds) || 0;
     ctx.save();
-    res.json({ ok: 1, added, adaptResult, tournament: trn });
+    res.json({ ok: 1, added, adaptResult, tgInvitedCount, tournament: trn });
+  });
+
+  // Admin: resend tournament invitation DMs in Telegram bot to all pending clubs
+  app.post("/api/admin/tournament/:id/remind-invites", ctx.admin, (req: any, res: Response) => {
+    const db = ctx.getDb();
+    ensureCampsDb(db);
+    const trn = (db.tournaments || []).find((x: any) => x.id === req.params.id);
+    if (!trn) return ctx.fail(res, "Турнир не найден", 404);
+    const pendingIds = Object.values(trn.invitations || {})
+      .filter((x: any) => x?.status === "pending" && ctx.team(x.teamId))
+      .map((x: any) => String(x.teamId));
+    if (!pendingIds.length) {
+      return ctx.fail(res, "Нет клубов в статусе ожидания ответа", 400);
+    }
+    const tgInvitedCount = ctx.notifyTournamentInviteTg?.(trn, pendingIds) || 0;
+    ctx.save();
+    res.json({ ok: 1, pendingCount: pendingIds.length, tgInvitedCount });
   });
 
   // Admin: override a club's invitation status (or remove from tournament)
@@ -4196,13 +4217,24 @@ export function registerCampsAndTournamentsRoutes(app: Express, ctx: CampsTourna
       .filter((x: any) => x?.status === "accepted")
       .map((x: any) => x.teamId);
 
+    let tgInvitedCount = 0;
+    if (status === "pending" && prevInv?.status !== "pending") {
+      pushClubNotification(db, ctx.uid, tid, {
+        type: "tournament_invite",
+        subtype: "invited",
+        title: `Приглашение на ${trn.pauseType === "winter" ? "зимний" : "летний"} турнир «${trn.name}»`,
+        message: `Администрация отправила приглашение вашему клубу на турнир в г. ${trn.city} (${trn.country}), ${trn.startDate}—${trn.endDate}. Вы можете принять участие или отказаться в разделе «Сборы и турниры».`,
+      });
+      tgInvitedCount = ctx.notifyTournamentInviteTg?.(trn, [tid]) || 0;
+    }
+
     let adaptResult: any = null;
     if (trn.status === "scheduled" && req.body?.adaptSchedule !== false) {
       adaptResult = adaptTournamentScheduleAfterMembershipChange(ctx, trn);
     }
 
     ctx.save();
-    res.json({ ok: 1, adaptResult, tournament: trn });
+    res.json({ ok: 1, adaptResult, tgInvitedCount, tournament: trn });
   });
 
   // Admin: overview of all clubs' camps

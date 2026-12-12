@@ -26058,31 +26058,94 @@ function isClosedFriendly(obj: any): boolean {
   return !obj.comp || obj.comp === FRIENDLY_COMP || obj.comp === "friendly" || obj.comp === "intra_squad" || !!obj.intraSquad || !!obj.friendlyId || !!obj.clubId;
 }
 function resolveClubTgChatIds(teamIds: Array<string | null | undefined>): string[] {
-  const targetTids = new Set(teamIds.map((x) => String(x || "").trim()).filter(Boolean));
-  if (!targetTids.size) return [];
+  const inputTids = new Set(teamIds.map((x) => String(x || "").trim()).filter(Boolean));
+  if (!inputTids.size) return [];
+  const collectForTeamSet = (targetSet: Set<string>): string[] => {
+    const out = new Set<string>();
+    for (const [rawKey, linkedTid] of Object.entries(db?.telegramClubLinks || {}) as [string, any][]) {
+      if (!linkedTid || !targetSet.has(String(linkedTid))) continue;
+      const cid = String(rawKey || "").replace(/^tg_/, "").replace(/[^0-9-]/g, "").trim();
+      if (/^-?\d{4,20}$/.test(cid)) out.add(cid);
+    }
+    for (const tid of targetSet) {
+      const prof = db?.ownerProfiles?.[`club:${tid}`];
+      const rawProfTg = prof?.telegramId || prof?.tgId || "";
+      if (!rawProfTg) continue;
+      const cid = String(rawProfTg).replace(/^tg_/, "").replace(/[^0-9-]/g, "").trim();
+      if (/^-?\d{4,20}$/.test(cid)) out.add(cid);
+    }
+    return Array.from(out);
+  };
+
   const chatIds = new Set<string>();
-  for (const [rawKey, linkedTid] of Object.entries(db?.telegramClubLinks || {}) as [string, any][]) {
-    if (!linkedTid || !targetTids.has(String(linkedTid))) continue;
-    const cid = String(rawKey || "").replace(/^tg_/, "").replace(/[^0-9-]/g, "").trim();
-    if (/^-?\d{4,20}$/.test(cid)) chatIds.add(cid);
-  }
-  for (const tid of targetTids) {
-    const prof = db?.ownerProfiles?.[`club:${tid}`];
-    if (!prof?.telegramId) continue;
-    const cid = String(prof.telegramId).replace(/^tg_/, "").replace(/[^0-9-]/g, "").trim();
-    if (/^-?\d{4,20}$/.test(cid)) chatIds.add(cid);
+  for (const tid of inputTids) {
+    const direct = collectForTeamSet(new Set([tid]));
+    if (direct.length) {
+      for (const cid of direct) chatIds.add(cid);
+      continue;
+    }
+    const t = team(tid);
+    const fallbackTids = new Set<string>();
+    if (t?.parentTeamId) fallbackTids.add(String(t.parentTeamId));
+    for (const fid of clubFamilyOf(tid)) {
+      if (fid && fid !== tid && isMainClubTeam(team(fid))) fallbackTids.add(String(fid));
+    }
+    if (fallbackTids.size) {
+      for (const cid of collectForTeamSet(fallbackTids)) chatIds.add(cid);
+    }
   }
   return Array.from(chatIds);
 }
-var tgClubQ: Array<{ chatIds: string[]; text: string }> = [];
+var tgClubQ: Array<{ chatIds: string[]; text: string; replyMarkup?: any }> = [];
 var tgClubBusy = false;
-function enqueueClubTgMessage(teamIds: Array<string | null | undefined>, text: string) {
+function enqueueClubTgMessage(teamIds: Array<string | null | undefined>, text: string, opts?: { replyMarkup?: any }) {
   if (process.env.NODE_ENV === "test" || !text) return;
   const chatIds = resolveClubTgChatIds(teamIds);
   if (!chatIds.length) return;
   if (tgClubQ.length >= 1500) tgClubQ.shift();
-  tgClubQ.push({ chatIds, text });
+  tgClubQ.push({ chatIds, text, ...(opts?.replyMarkup ? { replyMarkup: opts.replyMarkup } : {}) });
   void tgClubPump();
+}
+function notifyTournamentInviteTg(trn: any, teamIds: Array<string | null | undefined>): number {
+  if (!trn || !Array.isArray(teamIds) || !teamIds.length) return 0;
+  const uniqueTids = [...new Set(teamIds.map((x) => String(x || "").trim()).filter(Boolean))];
+  if (!uniqueTids.length) return 0;
+  const siteUrl = String(db?.settings?.siteUrl || process.env.APP_URL || "").trim().replace(/\/+$/, "");
+  const isHttpsUrl = /^https:\/\//i.test(siteUrl);
+  const seasonEmoji = trn.pauseType === "winter" ? "❄️" : "☀️";
+  const seasonLabel = trn.pauseType === "winter" ? "зимний турнир" : "летний турнир";
+  const stadiumStr = trn.stadium ? ` (${esc(trn.stadium)})` : "";
+  const datesStr = `${esc(ruDateStr(trn.startDate))}${trn.endDate ? ` — ${esc(ruDateStr(trn.endDate))}` : ""}`;
+  const prizeLine = Number(trn.prizePool || 0) > 0
+    ? `\n💰 Призовой фонд: <b>€${Number(trn.prizePool).toLocaleString("ru-RU")}</b>`
+    : "";
+  const closeStr = trn.invitesCloseAtMsk
+    ? `\n⏰ Приём заявок: <b>до ${esc(ruDateStr(String(trn.invitesCloseAtMsk).slice(0, 10)))} ${esc(String(trn.invitesCloseAtMsk).slice(11, 16))} МСК</b>`
+    : "";
+  const descLine = trn.description ? `\n\n📝 <i>${esc(trn.description)}</i>` : "";
+  const linkLine = siteUrl ? `\n🔗 <a href="${esc(siteUrl)}/#/tournaments">Открыть «Сборы и турниры»</a>` : "";
+  const replyMarkup = isHttpsUrl
+    ? { inline_keyboard: [[{ text: "🏆 Открыть «Сборы и турниры»", web_app: { url: `${siteUrl}/#/tournaments` } }]] }
+    : undefined;
+
+  let queuedClubs = 0;
+  for (const tid of uniqueTids) {
+    const t = team(tid);
+    if (!t) continue;
+    const chatIds = resolveClubTgChatIds([tid]);
+    if (!chatIds.length) continue;
+    const msg =
+      `🏆 <b>Приглашение на турнир!</b>\n\n` +
+      `Клуб «<b>${esc(t.name)}</b>» приглашён на ${seasonEmoji} <b>${seasonLabel} «${esc(trn.name)}»</b>\n` +
+      `📍 Место: <b>${esc(trn.city)}, ${esc(trn.country)}</b>${stadiumStr}\n` +
+      `📅 Даты: <b>${datesStr}</b>\n` +
+      `🎯 Формат: <b>${esc(trn.formatTitle || "")}</b>` +
+      `${prizeLine}${closeStr}${descLine}\n\n` +
+      `Вы можете подтвердить участие (с выбором маршрута и отеля) или отказаться в разделе «Сборы и турниры».${linkLine}`;
+    enqueueClubTgMessage([tid], msg, replyMarkup ? { replyMarkup } : undefined);
+    queuedClubs++;
+  }
+  return queuedClubs;
 }
 async function tgClubPump() {
   if (tgClubBusy) return;
@@ -26095,7 +26158,7 @@ async function tgClubPump() {
       if (!botToken) continue;
       for (const chatId of job.chatIds) {
         try {
-          const r = await sendTelegramDirectMessage(botToken, chatId, job.text, "HTML");
+          const r = await sendTelegramDirectMessage(botToken, chatId, job.text, "HTML", job.replyMarkup);
           if (r?.ok) {
             if (db?.telegramUsers?.[`tg_${chatId}`]?.blockedBot) {
               db.telegramUsers[`tg_${chatId}`].blockedBot = false;
@@ -38966,14 +39029,17 @@ function buildTelegramRecipientsList() {
   });
 }
 
-async function sendTelegramDirectMessage(token: string, chatId: string, rawText: string, parseMode: "HTML" | "plain" = "HTML") {
+async function sendTelegramDirectMessage(token: string, chatId: string, rawText: string, parseMode: "HTML" | "plain" = "HTML", replyMarkup?: any) {
   const chunks = splitTgText(rawText, 3800);
   if (!chunks.length) return { ok: false, error: "Пустой текст сообщения" };
   const url = `https://api.telegram.org/bot${token}/sendMessage`;
-  for (const chunk of chunks) {
+  for (let idx = 0; idx < chunks.length; idx++) {
+    const chunk = chunks[idx];
+    const isLast = idx === chunks.length - 1;
     let attempts = 0;
     let currentParseMode: "HTML" | null = parseMode === "HTML" ? "HTML" : null;
-    while (attempts < 3) {
+    let currentMarkup = isLast && replyMarkup ? replyMarkup : undefined;
+    while (attempts < 4) {
       attempts++;
       const bodyObj: any = {
         chat_id: chatId,
@@ -38981,6 +39047,7 @@ async function sendTelegramDirectMessage(token: string, chatId: string, rawText:
         disable_web_page_preview: true
       };
       if (currentParseMode) bodyObj.parse_mode = currentParseMode;
+      if (currentMarkup) bodyObj.reply_markup = currentMarkup;
       const resp = await fetch(url, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -38990,13 +39057,17 @@ async function sendTelegramDirectMessage(token: string, chatId: string, rawText:
       const data = await resp.json().catch(() => ({}));
       if (resp.ok && data?.ok) break;
       const desc = String(data?.description || `HTTP ${resp.status}`);
-      if (resp.status === 429 && attempts < 3) {
+      if (resp.status === 429 && attempts < 4) {
         const retrySec = Math.min(8, Math.max(1, Number(data?.parameters?.retry_after || 2)));
         await sleep(retrySec * 1000);
         continue;
       }
       if (currentParseMode === "HTML" && desc.includes("can't parse entities")) {
         currentParseMode = null;
+        continue;
+      }
+      if (currentMarkup && resp.status === 400 && /reply_markup|button|web_app|url/i.test(desc)) {
+        currentMarkup = undefined;
         continue;
       }
       const blocked = resp.status === 403 || /blocked by the user|user is deactivated|chat not found|bot can't initiate conversation/i.test(desc);
@@ -46000,6 +46071,7 @@ app.post("/api/admin/tournament", admin, (req, res) => {
   const nowIso = (/* @__PURE__ */ new Date()).toISOString();
   const invitations: Record<string, any> = {};
   const acceptedInit: string[] = [];
+  const pendingNotifyTeamIds: string[] = [];
 
   for (const teamId of teams) {
     const owned = isClubOwned(teamId);
@@ -46015,6 +46087,7 @@ app.post("/api/admin/tournament", admin, (req, res) => {
     if (auto) {
       acceptedInit.push(teamId);
     } else {
+      pendingNotifyTeamIds.push(teamId);
       if (!Array.isArray(db.clubNotifications)) db.clubNotifications = [];
       db.clubNotifications.unshift({
         id: uid(),
@@ -46070,8 +46143,9 @@ app.post("/api/admin/tournament", admin, (req, res) => {
     matchesCreated = generateTournamentSchedule(getCampsCtx(), trn);
   }
   processExpiredTournamentInvites(getCampsCtx());
+  const tgInvitedCount = notifyTournamentInviteTg(trn, pendingNotifyTeamIds);
   save();
-  res.json({ ok: 1, tournament: trn, matchesCreated });
+  res.json({ ok: 1, tournament: trn, matchesCreated, tgInvitedCount });
 });
 app.delete("/api/admin/tournament/:id", admin, (req, res) => {
   const trn = db.tournaments.find((x) => x.id === req.params.id);
@@ -48398,6 +48472,7 @@ function getCampsCtx(): CampsTournamentsContext {
       pgDeleteMatch(id);
       mcache.delete(id);
     },
+    notifyTournamentInviteTg,
   };
 }
 registerCampsAndTournamentsRoutes(app, getCampsCtx());

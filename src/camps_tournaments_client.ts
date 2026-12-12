@@ -1735,7 +1735,12 @@ async function renderAdminTournamentsTab(
                     ${tr.invitesClosedProcessed ? "🔒 Заявки уже закрыты" : tr.invitesCloseAtMsk ? `Активно до ${fmtDateRu(tr.invitesCloseAtMsk.slice(0, 10))} ${esc(tr.invitesCloseAtMsk.slice(11, 16))} МСК` : "Без авто-закрытия"}
                   </span>
                 </div>
-                ${pending.length ? `<button type="button" class="btn alt sm" style="color:#b45309;border-color:#f59e0b" data-trn-close-now="${esc(tr.id)}">Закрыть ожидающие сейчас (${pending.length})</button>` : ""}
+                ${pending.length ? `
+                  <div class="row" style="gap:6px;flex-wrap:wrap">
+                    <button type="button" class="btn alt sm" style="color:#0369a1;border-color:#7dd3fc" data-trn-remind="${esc(tr.id)}">📩 Напомнить в ЛС (${pending.length})</button>
+                    <button type="button" class="btn alt sm" style="color:#b45309;border-color:#f59e0b" data-trn-close-now="${esc(tr.id)}">Закрыть ожидающие сейчас (${pending.length})</button>
+                  </div>
+                ` : ""}
               </div>
             </div>
 
@@ -2068,7 +2073,10 @@ async function renderAdminTournamentsTab(
           autoAcceptUnowned: (ab.querySelector("#tn_auto_ai") as HTMLInputElement)?.checked !== false,
           generateNow: !!(ab.querySelector("#tn_gen_now") as HTMLInputElement)?.checked,
         }),
-      "Турнир создан и приглашения отправлены"
+      (res: any) =>
+        res?.tgInvitedCount
+          ? `Турнир создан, приглашения отправлены (в ЛС бота: ${res.tgInvitedCount})`
+          : "Турнир создан и приглашения отправлены"
     );
     if (r) helpers.refreshAdmin();
   });
@@ -2207,6 +2215,19 @@ async function renderAdminTournamentsTab(
     };
   });
 
+  ab.querySelectorAll<HTMLButtonElement>("[data-trn-remind]").forEach((btn) => {
+    btn.onclick = async () => {
+      const id = btn.dataset.trnRemind || "";
+      await helpers.act(
+        () => helpers.api(`/admin/tournament/${encodeURIComponent(id)}/remind-invites`, {}),
+        (res: any) =>
+          res?.tgInvitedCount
+            ? `Приглашения в ЛС бота отправлены (${res.tgInvitedCount} из ${res.pendingCount})`
+            : `Не найдено привязанных Telegram-аккаунтов среди ${res?.pendingCount || 0} ожидающих клубов`
+      );
+    };
+  });
+
   // Admin: member status change & team removal & invite more
   ab.querySelectorAll<HTMLSelectElement>("[data-trn-mstatus]").forEach((sel) => {
     sel.onchange = async () => {
@@ -2247,10 +2268,12 @@ async function renderAdminTournamentsTab(
       if (!teamId) return;
       const r = await helpers.act(
         () => helpers.api(`/admin/tournament/${encodeURIComponent(id)}/invite`, { teamIds: [teamId], autoAcceptUnowned: true }),
-        (res: any) =>
-          res?.adaptResult?.adapted
+        (res: any) => {
+          const base = res?.adaptResult?.adapted
             ? "Клуб добавлен и расписание автоматически подстроено"
-            : "Клуб добавлен в турнир"
+            : "Клуб добавлен в турнир";
+          return res?.tgInvitedCount ? `${base} (приглашение отправлено в ЛС бота)` : base;
+        }
       );
       if (r) helpers.refreshAdmin();
     };
