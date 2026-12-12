@@ -3697,35 +3697,6 @@ function bindSeasonBreakAdminCard(rootEl, sb, onDone) {
   }
 }
 
-let NAV_DRAWER_BOUND = false;
-function setNavDrawerOpen(open) {
-  const dr = document.getElementById('navDrawer');
-  const bg = document.getElementById('navDrawerBg');
-  const btn = document.getElementById('navMoreBtn');
-  if (!dr || !bg) return;
-  const isOpen = !!open;
-  if (isOpen) {
-    bg.hidden = false;
-    dr.hidden = false;
-    requestAnimationFrame(() => {
-      bg.classList.add('open');
-      dr.classList.add('open');
-    });
-  } else {
-    bg.classList.remove('open');
-    dr.classList.remove('open');
-    setTimeout(() => {
-      if (!dr.classList.contains('open')) {
-        dr.hidden = true;
-        bg.hidden = true;
-      }
-    }, 180);
-  }
-  dr.setAttribute('aria-hidden', isOpen ? 'false' : 'true');
-  if (btn) btn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
-  document.body.classList.toggle('nav-drawer-open', isOpen);
-}
-
 function drawChrome() {
   const isDrawLive = !!(S.st?.liveDraw?.active);
   const isAdmin = S.me?.role === 'admin';
@@ -3769,13 +3740,27 @@ function drawChrome() {
     return !!((curSeg === hSeg || (hSeg === 'leaders' && (curSeg === 'fair-play' || curSeg === 'peoples-rating'))) && (h !== '#/' || cur === '#/' || cur === '#'));
   };
 
-  $('#nav').innerHTML = links.map(([h, t, _ico, _grp, tabletPrimary]) => {
-    const isLive = h === '#/draw' && isDrawLive;
-    const activeClass = isActiveLink(h) ? 'on' : '';
-    const prioClass = tabletPrimary ? ' nav-prio' : ' nav-secondary';
-    const liveStyle = isLive ? 'style="color:#fef08a;font-weight:700;background:rgba(239,68,68,0.25);border:1px solid rgba(239,68,68,0.5)"' : '';
-    return `<a href="${h}" class="${activeClass}${prioClass}" ${liveStyle}>${t}</a>`;
-  }).join('');
+  const navEl = $('#nav');
+  if (navEl) {
+    const prevScrollLeft = navEl.scrollLeft;
+    navEl.innerHTML = links.map(([h, t]) => {
+      const isLive = h === '#/draw' && isDrawLive;
+      const activeClass = isActiveLink(h) ? 'on' : '';
+      const liveStyle = isLive ? 'style="color:#fef08a;font-weight:700;background:rgba(239,68,68,0.25);border:1px solid rgba(239,68,68,0.5)"' : '';
+      return `<a href="${h}" class="${activeClass}" ${liveStyle}>${t}</a>`;
+    }).join('');
+    navEl.scrollLeft = prevScrollLeft;
+    const activeEl = navEl.querySelector('a.on');
+    if (activeEl && navEl.scrollWidth > navEl.clientWidth) {
+      const left = activeEl.offsetLeft;
+      const right = left + activeEl.offsetWidth;
+      if (left < navEl.scrollLeft) {
+        navEl.scrollLeft = Math.max(0, left - 12);
+      } else if (right > navEl.scrollLeft + navEl.clientWidth) {
+        navEl.scrollLeft = right - navEl.clientWidth + 12;
+      }
+    }
+  }
 
   const displayName = S.me
     ? (S.me.role === 'admin'
@@ -3802,110 +3787,6 @@ function drawChrome() {
     ? `<span style="display:inline-flex;align-items:center;gap:6px">${tgAva}<span>${e(displayName)}</span></span><button id="out" title="Выйти из клуба">Выйти</button>`
     : `${tgMeta?.displayName ? `<span class="who-tg" style="display:inline-flex;align-items:center;gap:6px;opacity:.92">${tgAva}<span>${e(tgMeta.displayName)}</span></span>` : ''}<a href="#/login" style="color:#fff;font-weight:600;white-space:nowrap">Войти</a>`;
   $('#who').innerHTML = userBox;
-
-  // Фиксированная нижняя панель для смартфонов (зона большого пальца)
-  const tabbar = document.getElementById('mobTabbar');
-  if (tabbar) {
-    const fourthItem = S.me?.role === 'club'
-      ? ['#/club', 'Мой клуб', '⚽']
-      : (isAdmin ? ['#/admin', 'Админка', '⚙️'] : ['#/predictions', 'Прогнозы', '🎯']);
-    const mobTabs = [
-      ['#/', 'Главная', '🏠'],
-      ['#/table/' + navComp, 'Таблицы', '🏆'],
-      ['#/fixtures/' + navComp, 'Матчи', '📅'],
-      fourthItem
-    ];
-    const inPrimaryTab = mobTabs.some(([h]) => isActiveLink(h));
-    tabbar.innerHTML = mobTabs.map(([h, label, ico]) => `
-      <a href="${h}" class="mob-tab ${isActiveLink(h) ? 'on' : ''}">
-        <span class="mob-tab-ico" aria-hidden="true">${ico}</span>
-        <span class="mob-tab-lbl">${label}</span>
-      </a>
-    `).join('') + `
-      <button type="button" class="mob-tab ${!inPrimaryTab ? 'on' : ''}" id="mobMenuBtn" aria-label="Все разделы">
-        <span class="mob-tab-ico" aria-hidden="true">☰</span>
-        <span class="mob-tab-lbl">Меню</span>
-      </button>
-    `;
-    const mobMenuBtn = document.getElementById('mobMenuBtn');
-    if (mobMenuBtn) {
-      mobMenuBtn.onclick = () => {
-        const dr = document.getElementById('navDrawer');
-        setNavDrawerOpen(!(dr && dr.classList.contains('open')));
-      };
-    }
-  }
-
-  // Выдвижное меню «Разделы» для телефона и планшета
-  const drawer = document.getElementById('navDrawer');
-  const drawerBg = document.getElementById('navDrawerBg');
-  const moreBtn = document.getElementById('navMoreBtn');
-  if (drawer) {
-    const renderGrp = (title, items) => items.length ? `
-      <div class="nav-drawer-sec">
-        <div class="nav-drawer-sec-title">${title}</div>
-        <div class="nav-drawer-grid">
-          ${items.map(([h, t, ico]) => {
-            const isLive = h === '#/draw' && isDrawLive;
-            return `<a href="${h}" class="nav-drawer-link ${isActiveLink(h) ? 'on' : ''} ${isLive ? 'is-live' : ''}">
-              <span class="nav-drawer-ico" aria-hidden="true">${ico}</span>
-              <span class="nav-drawer-txt">${t.replace(/^[^\wА-Яа-яЁё🔴❄️☀️🎲📊🔄🎯📺🇷🇺🏟️🌤️⚽⚙️]+\s*/, '')}</span>
-            </a>`;
-          }).join('')}
-        </div>
-      </div>` : '';
-    const mainGrp = links.filter(x => x[3] === 'main');
-    const extraGrp = links.filter(x => x[3] === 'extra');
-    const manageGrp = links.filter(x => x[3] === 'manage');
-
-    drawer.innerHTML = `
-      <div class="nav-drawer-head">
-        <div class="nav-drawer-user">
-          <div class="nav-drawer-eyebrow">Вирт РПЛ</div>
-          <div class="nav-drawer-name">${S.me ? e(displayName) : (tgMeta?.displayName ? e(tgMeta.displayName) : 'Гостевой режим')}</div>
-        </div>
-        <button type="button" class="nav-drawer-close" id="navDrawerClose" aria-label="Закрыть меню">✕</button>
-      </div>
-      <div class="nav-drawer-body">
-        ${renderGrp('Соревнования и матчи', mainGrp)}
-        ${renderGrp('Лига и активности', extraGrp)}
-        ${renderGrp('Управление', manageGrp)}
-      </div>
-      <div class="nav-drawer-foot">
-        ${S.me
-          ? `<button type="button" class="btn alt" id="drawerOutBtn" style="width:100%">Выйти из профиля (${e(displayName)})</button>`
-          : `<a href="#/login" class="btn" style="width:100%;text-align:center">Войти по коду клуба</a>`}
-      </div>
-    `;
-
-    drawer.querySelectorAll('a[href]').forEach(a => {
-      a.addEventListener('click', () => setNavDrawerOpen(false));
-    });
-    const closeBtn = document.getElementById('navDrawerClose');
-    if (closeBtn) closeBtn.onclick = () => setNavDrawerOpen(false);
-    const drawerOutBtn = document.getElementById('drawerOutBtn');
-    if (drawerOutBtn) {
-      drawerOutBtn.onclick = () => {
-        setNavDrawerOpen(false);
-        document.getElementById('out')?.click();
-      };
-    }
-  }
-  if (!NAV_DRAWER_BOUND) {
-    NAV_DRAWER_BOUND = true;
-    if (moreBtn) {
-      moreBtn.addEventListener('click', () => {
-        const dr = document.getElementById('navDrawer');
-        setNavDrawerOpen(!(dr && dr.classList.contains('open')));
-      });
-    }
-    if (drawerBg) {
-      drawerBg.addEventListener('click', () => setNavDrawerOpen(false));
-    }
-    window.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Escape') setNavDrawerOpen(false);
-    });
-  }
 
   const btnOut = $('#out');
   if (btnOut) {
@@ -3948,7 +3829,6 @@ function drawChrome() {
 
 let PREV_HASH = '#/';
 window.addEventListener('hashchange', (ev) => {
-  setNavDrawerOpen(false);
   const oldUrl = ev.oldURL;
   if (oldUrl && oldUrl.includes('#')) {
     const oldHash = '#' + oldUrl.split('#')[1];
