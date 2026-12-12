@@ -233,6 +233,7 @@ export interface CampsTournamentsContext {
   getStaffForTeam: (tid: string) => any[];
   isClubOwned: (tid: string) => boolean;
   assignReferee: (fxObj: any) => void;
+  assignFixtureWeather?: (fxObj: any) => void;
   addDays: (iso: string, delta: number) => string;
   shuffle: <T>(arr: T[], rnd?: () => number) => T[];
   needClub: any;
@@ -1868,6 +1869,7 @@ function createTournamentFixture(
     ...rules,
   };
   ctx.assignReferee(fxObj);
+  ctx.assignFixtureWeather?.(fxObj);
   return fxObj;
 }
 

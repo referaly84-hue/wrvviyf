@@ -7313,49 +7313,156 @@ function buildMonthlyClimate(opts: {
   tWinterDay: number;
   tWinterNight?: number;
   rainProb?: number;
+  precipWinter?: number;
+  precipSummer?: number;
+  humidityWinter?: number;
+  humiditySummer?: number;
   avgWind?: number;
   windDirWinter?: string;
   windDirSummer?: string;
 }) {
+  const lat = opts.lat ?? 55.75;
+  const isSouth = lat < 0;
+  const elev = opts.elevationM ?? 120;
   const tSummerDay = opts.tSummerDay;
   const tSummerNight = opts.tSummerNight ?? Math.round((tSummerDay - 9.5) * 10) / 10;
   const tWinterDay = opts.tWinterDay;
   const tWinterNight = opts.tWinterNight ?? Math.round((tWinterDay - 5.2) * 10) / 10;
-  const baseRain = clampNum(opts.rainProb ?? 0.25, 0.1, 0.6);
+  const rawRain = opts.rainProb ?? 0.25;
+  const baseRain = clampNum(rawRain, 0.01, 0.75);
   const baseWind = opts.avgWind ?? 3.3;
-  const months = SEASON_TEMP_CURVE.map((w) => {
+  const months = SEASON_TEMP_CURVE.map((_, idx) => {
+    const w = SEASON_TEMP_CURVE[isSouth ? (idx + 6) % 12 : idx];
     const tDay = round1(tWinterDay + (tSummerDay - tWinterDay) * w);
     const tNight = round1(tWinterNight + (tSummerNight - tWinterNight) * w);
     const tMax = Math.round(tDay + 9);
-    const tMin = Math.round(tNight - 13);
-    const snowProb = tDay <= -2 ? 0.95 : tDay <= 2 ? 0.7 : tDay <= 7 ? 0.25 : tDay <= 12 ? 0.05 : 0;
-    const precipProb = Math.round(clampNum(baseRain * (1.15 - 0.3 * w) + 0.28, 0.22, 0.78) * 100) / 100;
+    const minDrop = tWinterNight >= 10 ? 4 : tWinterNight >= 3 ? 6 : tWinterNight >= -1 ? 9 : 13;
+    const tMin = Math.round(tNight - minDrop);
+    const snowProb = tDay <= -2 ? 0.95 : tDay <= 2 ? 0.7 : (tDay <= 5 && (tWinterDay <= 4 || elev >= 600)) ? 0.2 : 0;
+    let precipProb: number;
+    if (opts.precipWinter != null || opts.precipSummer != null) {
+      const pw = clampNum(opts.precipWinter ?? rawRain, 0.01, 0.78);
+      const ps = clampNum(opts.precipSummer ?? rawRain, 0.01, 0.78);
+      precipProb = Math.round(clampNum(pw + (ps - pw) * w, 0.01, 0.78) * 100) / 100;
+    } else if (rawRain < 0.12) {
+      precipProb = Math.round(clampNum(baseRain * (1.35 - 0.85 * w), 0.01, 0.16) * 100) / 100;
+    } else {
+      const legacyBase = clampNum(baseRain, 0.1, 0.6);
+      precipProb = Math.round(clampNum(legacyBase * (1.15 - 0.3 * w) + 0.28, 0.22, 0.78) * 100) / 100;
+    }
     const avgWind = round1(baseWind * (1.16 - 0.24 * w));
-    const humidity = Math.round(clampNum(86 - 17 * w, 52, 90));
+    const humidity = (opts.humidityWinter != null || opts.humiditySummer != null)
+      ? Math.round(clampNum((opts.humidityWinter ?? 70) + ((opts.humiditySummer ?? 58) - (opts.humidityWinter ?? 70)) * w, 18, 94))
+      : Math.round(clampNum(86 - 17 * w, 52, 90));
     const windDir = w < 0.45 ? (opts.windDirWinter || "\u042E\u0417") : (opts.windDirSummer || "\u0417");
     return { tDay, tNight, tMax, tMin, precipProb, snowProb, avgWind, humidity, windDir };
   });
   return {
     city: opts.city,
     region: opts.region || "\u0420\u043E\u0441\u0441\u0438\u044F",
-    lat: opts.lat ?? 55.75,
+    lat,
     lon: opts.lon ?? 37.62,
-    elevationM: opts.elevationM ?? 120,
+    elevationM: elev,
     months
   };
 }
 var CLIMATE_DATA: Record<string, any> = {
+  // Россия
   "\u041C\u043E\u0441\u043A\u0432\u0430": buildMonthlyClimate({ city: "\u041C\u043E\u0441\u043A\u0432\u0430", region: "\u0426\u0435\u043D\u0442\u0440\u0430\u043B\u044C\u043D\u044B\u0439 \u0424\u041E", lat: 55.75, lon: 37.62, elevationM: 156, tSummerDay: 24.3, tSummerNight: 14.8, tWinterDay: -4.0, tWinterNight: -9.1, rainProb: 0.25, avgWind: 3.3 }),
+  "\u0425\u0438\u043C\u043A\u0438": buildMonthlyClimate({ city: "\u0425\u0438\u043C\u043A\u0438", region: "\u0426\u0435\u043D\u0442\u0440\u0430\u043B\u044C\u043D\u044B\u0439 \u0424\u041E", lat: 55.89, lon: 37.45, elevationM: 180, tSummerDay: 24.0, tSummerNight: 14.4, tWinterDay: -4.5, tWinterNight: -9.6, rainProb: 0.25, avgWind: 3.4 }),
   "\u0421\u0430\u043D\u043A\u0442-\u041F\u0435\u0442\u0435\u0440\u0431\u0443\u0440\u0433": buildMonthlyClimate({ city: "\u0421\u0430\u043D\u043A\u0442-\u041F\u0435\u0442\u0435\u0440\u0431\u0443\u0440\u0433", region: "\u0421\u0435\u0432\u0435\u0440\u043E-\u0417\u0430\u043F\u0430\u0434\u043D\u044B\u0439 \u0424\u041E", lat: 59.95, lon: 30.32, elevationM: 5, tSummerDay: 23.2, tSummerNight: 15.0, tWinterDay: -3.0, tWinterNight: -8.0, rainProb: 0.4, avgWind: 3.9, windDirWinter: "\u042E" }),
   "\u041A\u0440\u0430\u0441\u043D\u043E\u0434\u0430\u0440": buildMonthlyClimate({ city: "\u041A\u0440\u0430\u0441\u043D\u043E\u0434\u0430\u0440", region: "\u042E\u0436\u043D\u044B\u0439 \u0424\u041E", lat: 45.04, lon: 39.03, elevationM: 25, tSummerDay: 30.2, tSummerNight: 18.8, tWinterDay: 3.5, tWinterNight: -2.8, rainProb: 0.18, avgWind: 2.9, windDirWinter: "\u0421\u0412" }),
   "\u0420\u043E\u0441\u0442\u043E\u0432-\u043D\u0430-\u0414\u043E\u043D\u0443": buildMonthlyClimate({ city: "\u0420\u043E\u0441\u0442\u043E\u0432-\u043D\u0430-\u0414\u043E\u043D\u0443", region: "\u042E\u0436\u043D\u044B\u0439 \u0424\u041E", lat: 47.21, lon: 39.74, elevationM: 70, tSummerDay: 29.4, tSummerNight: 18.0, tWinterDay: -0.5, tWinterNight: -5.8, rainProb: 0.2, avgWind: 3.5, windDirWinter: "\u0412" }),
   "\u041A\u0430\u0437\u0430\u043D\u044C": buildMonthlyClimate({ city: "\u041A\u0430\u0437\u0430\u043D\u044C", region: "\u041F\u0440\u0438\u0432\u043E\u043B\u0436\u0441\u043A\u0438\u0439 \u0424\u041E", lat: 55.82, lon: 49.16, elevationM: 60, tSummerDay: 25.0, tSummerNight: 15.1, tWinterDay: -8.0, tWinterNight: -13.8, rainProb: 0.24, avgWind: 3.6 }),
   "\u0421\u0430\u043C\u0430\u0440\u0430": buildMonthlyClimate({ city: "\u0421\u0430\u043C\u0430\u0440\u0430", region: "\u041F\u0440\u0438\u0432\u043E\u043B\u0436\u0441\u043A\u0438\u0439 \u0424\u041E", lat: 53.2, lon: 50.15, elevationM: 130, tSummerDay: 26.2, tSummerNight: 15.8, tWinterDay: -7.5, tWinterNight: -13.4, rainProb: 0.22, avgWind: 3.5 }),
+  "\u0422\u043E\u043B\u044C\u044F\u0442\u0442\u0438": buildMonthlyClimate({ city: "\u0422\u043E\u043B\u044C\u044F\u0442\u0442\u0438", region: "\u041F\u0440\u0438\u0432\u043E\u043B\u0436\u0441\u043A\u0438\u0439 \u0424\u041E", lat: 53.51, lon: 49.42, elevationM: 90, tSummerDay: 25.8, tSummerNight: 15.4, tWinterDay: -7.8, tWinterNight: -13.5, rainProb: 0.22, avgWind: 3.5 }),
+  "\u041D\u0438\u0436\u043D\u0438\u0439 \u041D\u043E\u0432\u0433\u043E\u0440\u043E\u0434": buildMonthlyClimate({ city: "\u041D\u0438\u0436\u043D\u0438\u0439 \u041D\u043E\u0432\u0433\u043E\u0440\u043E\u0434", region: "\u041F\u0440\u0438\u0432\u043E\u043B\u0436\u0441\u043A\u0438\u0439 \u0424\u041E", lat: 56.33, lon: 44.01, elevationM: 120, tSummerDay: 24.0, tSummerNight: 14.2, tWinterDay: -6.8, tWinterNight: -12.2, rainProb: 0.25, avgWind: 3.4 }),
+  "\u041A\u0430\u043B\u0438\u043D\u0438\u043D\u0433\u0440\u0430\u0434": buildMonthlyClimate({ city: "\u041A\u0430\u043B\u0438\u043D\u0438\u043D\u0433\u0440\u0430\u0434", region: "\u0421\u0435\u0432\u0435\u0440\u043E-\u0417\u0430\u043F\u0430\u0434\u043D\u044B\u0439 \u0424\u041E", lat: 54.71, lon: 20.51, elevationM: 10, tSummerDay: 22.8, tSummerNight: 14.0, tWinterDay: 0.5, tWinterNight: -4.2, rainProb: 0.36, avgWind: 4.1 }),
   "\u0413\u0440\u043E\u0437\u043D\u044B\u0439": buildMonthlyClimate({ city: "\u0413\u0440\u043E\u0437\u043D\u044B\u0439", region: "\u0421\u0435\u0432\u0435\u0440\u043E-\u041A\u0430\u0432\u043A\u0430\u0437\u0441\u043A\u0438\u0439 \u0424\u041E", lat: 43.32, lon: 45.69, elevationM: 130, tSummerDay: 29.8, tSummerNight: 18.2, tWinterDay: 2.0, tWinterNight: -4.2, rainProb: 0.18, avgWind: 2.6, windDirWinter: "\u0412" }),
+  "\u041C\u0430\u0445\u0430\u0447\u043A\u0430\u043B\u0430": buildMonthlyClimate({ city: "\u041C\u0430\u0445\u0430\u0447\u043A\u0430\u043B\u0430", region: "\u0421\u0435\u0432\u0435\u0440\u043E-\u041A\u0430\u0432\u043A\u0430\u0437\u0441\u043A\u0438\u0439 \u0424\u041E", lat: 42.98, lon: 47.50, elevationM: 15, tSummerDay: 29.5, tSummerNight: 20.5, tWinterDay: 4.5, tWinterNight: -0.5, rainProb: 0.16, avgWind: 3.8, windDirWinter: "\u042E\u0412" }),
+  "\u041E\u0440\u0435\u043D\u0431\u0443\u0440\u0433": buildMonthlyClimate({ city: "\u041E\u0440\u0435\u043D\u0431\u0443\u0440\u0433", region: "\u041F\u0440\u0438\u0432\u043E\u043B\u0436\u0441\u043A\u0438\u0439 \u0424\u041E", lat: 51.77, lon: 55.10, elevationM: 110, tSummerDay: 28.5, tSummerNight: 16.0, tWinterDay: -10.5, tWinterNight: -17.5, rainProb: 0.18, avgWind: 3.9 }),
+  "\u0412\u043E\u0440\u043E\u043D\u0435\u0436": buildMonthlyClimate({ city: "\u0412\u043E\u0440\u043E\u043D\u0435\u0436", region: "\u0426\u0435\u043D\u0442\u0440\u0430\u043B\u044C\u043D\u044B\u0439 \u0424\u041E", lat: 51.67, lon: 39.20, elevationM: 105, tSummerDay: 26.5, tSummerNight: 15.8, tWinterDay: -4.2, tWinterNight: -9.5, rainProb: 0.22, avgWind: 3.3 }),
+  "\u0412\u043E\u043B\u0433\u043E\u0433\u0440\u0430\u0434": buildMonthlyClimate({ city: "\u0412\u043E\u043B\u0433\u043E\u0433\u0440\u0430\u0434", region: "\u042E\u0436\u043D\u044B\u0439 \u0424\u041E", lat: 48.71, lon: 44.51, elevationM: 80, tSummerDay: 30.2, tSummerNight: 18.5, tWinterDay: -3.5, tWinterNight: -9.0, rainProb: 0.17, avgWind: 3.8 }),
+  "\u0415\u043A\u0430\u0442\u0435\u0440\u0438\u043D\u0431\u0443\u0440\u0433": buildMonthlyClimate({ city: "\u0415\u043A\u0430\u0442\u0435\u0440\u0438\u043D\u0431\u0443\u0440\u0433", region: "\u0423\u0440\u0430\u043B\u044C\u0441\u043A\u0438\u0439 \u0424\u041E", lat: 56.84, lon: 60.60, elevationM: 250, tSummerDay: 23.8, tSummerNight: 13.0, tWinterDay: -10.5, tWinterNight: -17.2, rainProb: 0.24, avgWind: 3.4 }),
+  "\u0422\u0443\u043B\u0430": buildMonthlyClimate({ city: "\u0422\u0443\u043B\u0430", region: "\u0426\u0435\u043D\u0442\u0440\u0430\u043B\u044C\u043D\u044B\u0439 \u0424\u041E", lat: 54.19, lon: 37.62, elevationM: 175, tSummerDay: 24.5, tSummerNight: 14.5, tWinterDay: -4.5, tWinterNight: -9.8, rainProb: 0.24, avgWind: 3.2 }),
+  "\u042F\u0440\u043E\u0441\u043B\u0430\u0432\u043B\u044C": buildMonthlyClimate({ city: "\u042F\u0440\u043E\u0441\u043B\u0430\u0432\u043B\u044C", region: "\u0426\u0435\u043D\u0442\u0440\u0430\u043B\u044C\u043D\u044B\u0439 \u0424\u041E", lat: 57.63, lon: 39.88, elevationM: 100, tSummerDay: 23.2, tSummerNight: 13.4, tWinterDay: -6.5, tWinterNight: -12.0, rainProb: 0.26, avgWind: 3.3 }),
+  "\u041A\u0440\u0430\u0441\u043D\u043E\u044F\u0440\u0441\u043A": buildMonthlyClimate({ city: "\u041A\u0440\u0430\u0441\u043D\u043E\u044F\u0440\u0441\u043A", region: "\u0421\u0438\u0431\u0438\u0440\u0441\u043A\u0438\u0439 \u0424\u041E", lat: 56.01, lon: 92.87, elevationM: 280, tSummerDay: 24.8, tSummerNight: 13.2, tWinterDay: -11.5, tWinterNight: -19.0, rainProb: 0.22, avgWind: 3.1 }),
+  "\u0425\u0430\u0431\u0430\u0440\u043E\u0432\u0441\u043A": buildMonthlyClimate({ city: "\u0425\u0430\u0431\u0430\u0440\u043E\u0432\u0441\u043A", region: "\u0414\u0430\u043B\u044C\u043D\u0435\u0432\u043E\u0441\u0442\u043E\u0447\u043D\u044B\u0439 \u0424\u041E", lat: 48.48, lon: 135.07, elevationM: 75, tSummerDay: 26.2, tSummerNight: 16.5, tWinterDay: -15.5, tWinterNight: -23.0, precipWinter: 0.14, precipSummer: 0.34, avgWind: 3.6 }),
+  "\u0412\u043B\u0430\u0434\u0438\u0432\u043E\u0441\u0442\u043E\u043A": buildMonthlyClimate({ city: "\u0412\u043B\u0430\u0434\u0438\u0432\u043E\u0441\u0442\u043E\u043A", region: "\u0414\u0430\u043B\u044C\u043D\u0435\u0432\u043E\u0441\u0442\u043E\u0447\u043D\u044B\u0439 \u0424\u041E", lat: 43.12, lon: 131.89, elevationM: 40, tSummerDay: 23.0, tSummerNight: 16.8, tWinterDay: -8.0, tWinterNight: -14.5, precipWinter: 0.12, precipSummer: 0.36, avgWind: 4.8 }),
+  "\u0423\u0444\u0430": buildMonthlyClimate({ city: "\u0423\u0444\u0430", region: "\u041F\u0440\u0438\u0432\u043E\u043B\u0436\u0441\u043A\u0438\u0439 \u0424\u041E", lat: 54.73, lon: 55.97, elevationM: 150, tSummerDay: 25.5, tSummerNight: 14.0, tWinterDay: -9.5, tWinterNight: -16.5, rainProb: 0.24, avgWind: 3.3 }),
+  "\u0427\u0435\u043B\u044F\u0431\u0438\u043D\u0441\u043A": buildMonthlyClimate({ city: "\u0427\u0435\u043B\u044F\u0431\u0438\u043D\u0441\u043A", region: "\u0423\u0440\u0430\u043B\u044C\u0441\u043A\u0438\u0439 \u0424\u041E", lat: 55.16, lon: 61.40, elevationM: 225, tSummerDay: 24.8, tSummerNight: 13.5, tWinterDay: -10.5, tWinterNight: -17.8, rainProb: 0.21, avgWind: 3.5 }),
+  "\u0422\u044E\u043C\u0435\u043D\u044C": buildMonthlyClimate({ city: "\u0422\u044E\u043C\u0435\u043D\u044C", region: "\u0423\u0440\u0430\u043B\u044C\u0441\u043A\u0438\u0439 \u0424\u041E", lat: 57.15, lon: 65.53, elevationM: 80, tSummerDay: 24.2, tSummerNight: 13.0, tWinterDay: -11.8, tWinterNight: -19.2, rainProb: 0.23, avgWind: 3.4 }),
+  "\u041F\u0435\u0440\u043C\u044C": buildMonthlyClimate({ city: "\u041F\u0435\u0440\u043C\u044C", region: "\u041F\u0440\u0438\u0432\u043E\u043B\u0436\u0441\u043A\u0438\u0439 \u0424\u041E", lat: 58.01, lon: 56.25, elevationM: 150, tSummerDay: 23.5, tSummerNight: 12.8, tWinterDay: -10.2, tWinterNight: -16.8, rainProb: 0.26, avgWind: 3.3 }),
+  "\u041D\u043E\u0432\u043E\u0441\u0438\u0431\u0438\u0440\u0441\u043A": buildMonthlyClimate({ city: "\u041D\u043E\u0432\u043E\u0441\u0438\u0431\u0438\u0440\u0441\u043A", region: "\u0421\u0438\u0431\u0438\u0440\u0441\u043A\u0438\u0439 \u0424\u041E", lat: 55.03, lon: 82.92, elevationM: 150, tSummerDay: 24.8, tSummerNight: 13.6, tWinterDay: -13.0, tWinterNight: -20.5, rainProb: 0.22, avgWind: 3.5 }),
   "\u0421\u043E\u0447\u0438": buildMonthlyClimate({ city: "\u0421\u043E\u0447\u0438", region: "\u042E\u0436\u043D\u044B\u0439 \u0424\u041E (\u0441\u0443\u0431\u0442\u0440\u043E\u043F\u0438\u043A\u0438)", lat: 43.6, lon: 39.73, elevationM: 10, tSummerDay: 28.4, tSummerNight: 20.8, tWinterDay: 10.2, tWinterNight: 3.8, rainProb: 0.25, avgWind: 2.1, windDirWinter: "\u0421\u0412", windDirSummer: "\u042E\u0417" }),
+  "\u041A\u0438\u0441\u043B\u043E\u0432\u043E\u0434\u0441\u043A": buildMonthlyClimate({ city: "\u041A\u0438\u0441\u043B\u043E\u0432\u043E\u0434\u0441\u043A", region: "\u0421\u0435\u0432\u0435\u0440\u043E-\u041A\u0430\u0432\u043A\u0430\u0437\u0441\u043A\u0438\u0439 \u0424\u041E (\u0441\u0440\u0435\u0434\u043D\u0435\u0433\u043E\u0440\u044C\u0435)", lat: 43.91, lon: 42.72, elevationM: 900, tSummerDay: 23.5, tSummerNight: 12.5, tWinterDay: 1.8, tWinterNight: -6.2, rainProb: 0.20, humidityWinter: 72, humiditySummer: 64, avgWind: 2.5 }),
   "\u041C\u0443\u0440\u043C\u0430\u043D\u0441\u043A": buildMonthlyClimate({ city: "\u041C\u0443\u0440\u043C\u0430\u043D\u0441\u043A", region: "\u0421\u0435\u0432\u0435\u0440\u043E-\u0417\u0430\u043F\u0430\u0434\u043D\u044B\u0439 \u0424\u041E (\u0417\u0430\u043F\u043E\u043B\u044F\u0440\u044C\u0435)", lat: 68.97, lon: 33.09, elevationM: 50, tSummerDay: 17.5, tSummerNight: 9.2, tWinterDay: -7.5, tWinterNight: -13.0, rainProb: 0.36, avgWind: 4.8, windDirWinter: "\u042E", windDirSummer: "\u0421" }),
   "\u041F\u044F\u0442\u0438\u0433\u043E\u0440\u0441\u043A": buildMonthlyClimate({ city: "\u041F\u044F\u0442\u0438\u0433\u043E\u0440\u0441\u043A", region: "\u0421\u0435\u0432\u0435\u0440\u043E-\u041A\u0430\u0432\u043A\u0430\u0437\u0441\u043A\u0438\u0439 \u0424\u041E", lat: 44.04, lon: 43.06, elevationM: 510, tSummerDay: 27.6, tSummerNight: 15.8, tWinterDay: 1.5, tWinterNight: -5.4, rainProb: 0.22, avgWind: 2.9, windDirWinter: "\u0412" }),
-  "\u041E\u043C\u0441\u043A": buildMonthlyClimate({ city: "\u041E\u043C\u0441\u043A", region: "\u0421\u0438\u0431\u0438\u0440\u0441\u043A\u0438\u0439 \u0424\u041E", lat: 54.99, lon: 73.37, elevationM: 90, tSummerDay: 25.4, tSummerNight: 13.8, tWinterDay: -12.8, tWinterNight: -20.5, rainProb: 0.2, avgWind: 3.7 })
+  "\u041E\u043C\u0441\u043A": buildMonthlyClimate({ city: "\u041E\u043C\u0441\u043A", region: "\u0421\u0438\u0431\u0438\u0440\u0441\u043A\u0438\u0439 \u0424\u041E", lat: 54.99, lon: 73.37, elevationM: 90, tSummerDay: 25.4, tSummerNight: 13.8, tWinterDay: -12.8, tWinterNight: -20.5, rainProb: 0.2, avgWind: 3.7 }),
+
+  // Ближний Восток (ОАЭ, Катар, Саудовская Аравия, Египет)
+  "\u0410\u0431\u0443-\u0414\u0430\u0431\u0438": buildMonthlyClimate({ city: "\u0410\u0431\u0443-\u0414\u0430\u0431\u0438", region: "\u041E\u0410\u042D \u00B7 \u041F\u0435\u0440\u0441\u0438\u0434\u0441\u043A\u0438\u0439 \u0437\u0430\u043B\u0438\u0432", lat: 24.45, lon: 54.38, elevationM: 12, tSummerDay: 41.5, tSummerNight: 30.5, tWinterDay: 24.5, tWinterNight: 15.0, rainProb: 0.03, humidityWinter: 58, humiditySummer: 50, avgWind: 3.6, windDirWinter: "\u0421\u0417", windDirSummer: "\u0421\u0417" }),
+  "\u0414\u0443\u0431\u0430\u0439": buildMonthlyClimate({ city: "\u0414\u0443\u0431\u0430\u0439", region: "\u041E\u0410\u042D \u00B7 \u041F\u0435\u0440\u0441\u0438\u0434\u0441\u043A\u0438\u0439 \u0437\u0430\u043B\u0438\u0432", lat: 25.20, lon: 55.27, elevationM: 10, tSummerDay: 41.0, tSummerNight: 30.5, tWinterDay: 24.2, tWinterNight: 15.2, rainProb: 0.04, humidityWinter: 60, humiditySummer: 54, avgWind: 3.7, windDirWinter: "\u0421\u0417", windDirSummer: "\u0421\u0417" }),
+  "\u0428\u0430\u0440\u0434\u0436\u0430": buildMonthlyClimate({ city: "\u0428\u0430\u0440\u0434\u0436\u0430", region: "\u041E\u0410\u042D \u00B7 \u041F\u0435\u0440\u0441\u0438\u0434\u0441\u043A\u0438\u0439 \u0437\u0430\u043B\u0438\u0432", lat: 25.35, lon: 55.42, elevationM: 10, tSummerDay: 41.2, tSummerNight: 30.2, tWinterDay: 24.0, tWinterNight: 14.8, rainProb: 0.04, humidityWinter: 60, humiditySummer: 52, avgWind: 3.5 }),
+  "\u0414\u043E\u0445\u0430": buildMonthlyClimate({ city: "\u0414\u043E\u0445\u0430", region: "\u041A\u0430\u0442\u0430\u0440 \u00B7 \u041F\u0435\u0440\u0441\u0438\u0434\u0441\u043A\u0438\u0439 \u0437\u0430\u043B\u0438\u0432", lat: 25.29, lon: 51.53, elevationM: 10, tSummerDay: 42.0, tSummerNight: 31.0, tWinterDay: 22.5, tWinterNight: 13.5, rainProb: 0.03, humidityWinter: 58, humiditySummer: 46, avgWind: 3.8, windDirWinter: "\u0421\u0417", windDirSummer: "\u0421\u0417" }),
+  "\u042D\u0440-\u0420\u0438\u044F\u0434": buildMonthlyClimate({ city: "\u042D\u0440-\u0420\u0438\u044F\u0434", region: "\u0421\u0430\u0443\u0434\u043E\u0432\u0441\u043A\u0430\u044F \u0410\u0440\u0430\u0432\u0438\u044F", lat: 24.71, lon: 46.68, elevationM: 610, tSummerDay: 43.0, tSummerNight: 29.0, tWinterDay: 20.5, tWinterNight: 9.5, rainProb: 0.03, humidityWinter: 44, humiditySummer: 20, avgWind: 3.4 }),
+  "\u0414\u0436\u0438\u0434\u0434\u0430": buildMonthlyClimate({ city: "\u0414\u0436\u0438\u0434\u0434\u0430", region: "\u0421\u0430\u0443\u0434\u043E\u0432\u0441\u043A\u0430\u044F \u0410\u0440\u0430\u0432\u0438\u044F", lat: 21.49, lon: 39.19, elevationM: 12, tSummerDay: 39.5, tSummerNight: 29.5, tWinterDay: 28.5, tWinterNight: 18.5, rainProb: 0.02, humidityWinter: 56, humiditySummer: 58, avgWind: 3.5 }),
+  "\u041A\u0430\u0438\u0440": buildMonthlyClimate({ city: "\u041A\u0430\u0438\u0440", region: "\u0415\u0433\u0438\u043F\u0435\u0442", lat: 30.04, lon: 31.24, elevationM: 25, tSummerDay: 35.0, tSummerNight: 22.5, tWinterDay: 19.5, tWinterNight: 10.0, rainProb: 0.02, humidityWinter: 58, humiditySummer: 46, avgWind: 3.2 }),
+  "\u0428\u0430\u0440\u043C-\u044D\u043B\u044C-\u0428\u0435\u0439\u0445": buildMonthlyClimate({ city: "\u0428\u0430\u0440\u043C-\u044D\u043B\u044C-\u0428\u0435\u0439\u0445", region: "\u0415\u0433\u0438\u043F\u0435\u0442 \u00B7 \u041A\u0440\u0430\u0441\u043D\u043E\u0435 \u043C\u043E\u0440\u0435", lat: 27.92, lon: 34.33, elevationM: 15, tSummerDay: 38.0, tSummerNight: 28.0, tWinterDay: 22.5, tWinterNight: 14.0, rainProb: 0.01, humidityWinter: 48, humiditySummer: 38, avgWind: 4.1 }),
+
+  // Турция и Кипр
+  "\u0411\u0435\u043B\u0435\u043A": buildMonthlyClimate({ city: "\u0411\u0435\u043B\u0435\u043A", region: "\u0422\u0443\u0440\u0446\u0438\u044F \u00B7 \u0410\u043D\u0442\u0430\u043B\u0438\u0439\u0441\u043A\u043E\u0435 \u043F\u043E\u0431\u0435\u0440\u0435\u0436\u044C\u0435", lat: 36.86, lon: 31.05, elevationM: 12, tSummerDay: 33.5, tSummerNight: 23.0, tWinterDay: 15.0, tWinterNight: 7.0, precipWinter: 0.24, precipSummer: 0.03, humidityWinter: 68, humiditySummer: 62, avgWind: 2.8, windDirWinter: "\u0421", windDirSummer: "\u042E\u0417" }),
+  "\u0410\u043D\u0442\u0430\u043B\u044C\u044F": buildMonthlyClimate({ city: "\u0410\u043D\u0442\u0430\u043B\u044C\u044F", region: "\u0422\u0443\u0440\u0446\u0438\u044F \u00B7 \u0421\u0440\u0435\u0434\u0438\u0437\u0435\u043C\u043D\u043E\u0435 \u043C\u043E\u0440\u0435", lat: 36.89, lon: 30.71, elevationM: 35, tSummerDay: 34.2, tSummerNight: 23.5, tWinterDay: 15.2, tWinterNight: 6.5, precipWinter: 0.25, precipSummer: 0.03, humidityWinter: 66, humiditySummer: 58, avgWind: 2.9, windDirWinter: "\u0421\u0417", windDirSummer: "\u042E\u0417" }),
+  "\u0421\u0438\u0434\u0435": buildMonthlyClimate({ city: "\u0421\u0438\u0434\u0435", region: "\u0422\u0443\u0440\u0446\u0438\u044F \u00B7 \u0410\u043D\u0442\u0430\u043B\u0438\u0439\u0441\u043A\u043E\u0435 \u043F\u043E\u0431\u0435\u0440\u0435\u0436\u044C\u0435", lat: 36.77, lon: 31.39, elevationM: 10, tSummerDay: 33.2, tSummerNight: 23.0, tWinterDay: 15.0, tWinterNight: 7.0, precipWinter: 0.24, precipSummer: 0.03, humidityWinter: 68, humiditySummer: 62, avgWind: 2.7 }),
+  "\u0421\u0442\u0430\u043C\u0431\u0443\u043B": buildMonthlyClimate({ city: "\u0421\u0442\u0430\u043C\u0431\u0443\u043B", region: "\u0422\u0443\u0440\u0446\u0438\u044F", lat: 41.01, lon: 28.98, elevationM: 40, tSummerDay: 28.5, tSummerNight: 20.5, tWinterDay: 8.5, tWinterNight: 3.5, precipWinter: 0.30, precipSummer: 0.10, humidityWinter: 76, humiditySummer: 66, avgWind: 4.1 }),
+  "\u0410\u0439\u044F-\u041D\u0430\u043F\u0430": buildMonthlyClimate({ city: "\u0410\u0439\u044F-\u041D\u0430\u043F\u0430", region: "\u041A\u0438\u043F\u0440 \u00B7 \u0421\u0440\u0435\u0434\u0438\u0437\u0435\u043C\u043D\u043E\u043C\u043E\u0440\u044C\u0435", lat: 34.99, lon: 34.00, elevationM: 15, tSummerDay: 32.5, tSummerNight: 23.0, tWinterDay: 17.0, tWinterNight: 9.5, precipWinter: 0.20, precipSummer: 0.02, humidityWinter: 70, humiditySummer: 60, avgWind: 3.2 }),
+  "\u041B\u0438\u043C\u0430\u0441\u043E\u043B": buildMonthlyClimate({ city: "\u041B\u0438\u043C\u0430\u0441\u043E\u043B", region: "\u041A\u0438\u043F\u0440", lat: 34.68, lon: 33.04, elevationM: 15, tSummerDay: 32.5, tSummerNight: 22.8, tWinterDay: 17.2, tWinterNight: 9.5, precipWinter: 0.20, precipSummer: 0.02, humidityWinter: 70, humiditySummer: 58, avgWind: 3.3 }),
+  "\u041B\u0430\u0440\u043D\u0430\u043A\u0430": buildMonthlyClimate({ city: "\u041B\u0430\u0440\u043D\u0430\u043A\u0430", region: "\u041A\u0438\u043F\u0440", lat: 34.92, lon: 33.62, elevationM: 10, tSummerDay: 32.8, tSummerNight: 22.5, tWinterDay: 17.0, tWinterNight: 9.0, precipWinter: 0.19, precipSummer: 0.02, humidityWinter: 69, humiditySummer: 58, avgWind: 3.4 }),
+  "\u041F\u0430\u0444\u043E\u0441": buildMonthlyClimate({ city: "\u041F\u0430\u0444\u043E\u0441", region: "\u041A\u0438\u043F\u0440", lat: 34.77, lon: 32.42, elevationM: 20, tSummerDay: 31.5, tSummerNight: 22.0, tWinterDay: 17.0, tWinterNight: 9.2, precipWinter: 0.21, precipSummer: 0.02, humidityWinter: 71, humiditySummer: 62, avgWind: 3.4 }),
+
+  // Испания и Португалия
+  "\u041C\u0430\u0440\u0431\u0435\u043B\u044C\u044F": buildMonthlyClimate({ city: "\u041C\u0430\u0440\u0431\u0435\u043B\u044C\u044F", region: "\u0418\u0441\u043F\u0430\u043D\u0438\u044F \u00B7 \u041A\u043E\u0441\u0442\u0430-\u0434\u0435\u043B\u044C-\u0421\u043E\u043B\u044C", lat: 36.51, lon: -4.88, elevationM: 20, tSummerDay: 29.5, tSummerNight: 21.0, tWinterDay: 16.5, tWinterNight: 9.0, precipWinter: 0.20, precipSummer: 0.03, humidityWinter: 68, humiditySummer: 60, avgWind: 3.1 }),
+  "\u041B\u0430-\u041C\u0430\u043D\u0433\u0430": buildMonthlyClimate({ city: "\u041B\u0430-\u041C\u0430\u043D\u0433\u0430", region: "\u0418\u0441\u043F\u0430\u043D\u0438\u044F \u00B7 \u041C\u0443\u0440\u0441\u0438\u044F", lat: 37.64, lon: -0.71, elevationM: 15, tSummerDay: 30.5, tSummerNight: 22.0, tWinterDay: 16.0, tWinterNight: 8.5, precipWinter: 0.14, precipSummer: 0.04, humidityWinter: 66, humiditySummer: 62, avgWind: 3.3 }),
+  "\u041C\u0430\u043B\u0430\u0433\u0430": buildMonthlyClimate({ city: "\u041C\u0430\u043B\u0430\u0433\u0430", region: "\u0418\u0441\u043F\u0430\u043D\u0438\u044F", lat: 36.72, lon: -4.42, elevationM: 15, tSummerDay: 30.8, tSummerNight: 21.2, tWinterDay: 16.8, tWinterNight: 8.5, precipWinter: 0.18, precipSummer: 0.02, humidityWinter: 68, humiditySummer: 58, avgWind: 3.2 }),
+  "\u0410\u043B\u0438\u043A\u0430\u043D\u0442\u0435": buildMonthlyClimate({ city: "\u0410\u043B\u0438\u043A\u0430\u043D\u0442\u0435", region: "\u0418\u0441\u043F\u0430\u043D\u0438\u044F", lat: 38.35, lon: -0.49, elevationM: 15, tSummerDay: 30.5, tSummerNight: 21.5, tWinterDay: 16.5, tWinterNight: 7.5, precipWinter: 0.14, precipSummer: 0.03, humidityWinter: 64, humiditySummer: 60, avgWind: 3.0 }),
+  "\u0411\u0430\u0440\u0441\u0435\u043B\u043E\u043D\u0430": buildMonthlyClimate({ city: "\u0411\u0430\u0440\u0441\u0435\u043B\u043E\u043D\u0430", region: "\u0418\u0441\u043F\u0430\u043D\u0438\u044F", lat: 41.39, lon: 2.17, elevationM: 20, tSummerDay: 29.0, tSummerNight: 21.5, tWinterDay: 13.5, tWinterNight: 6.5, precipWinter: 0.16, precipSummer: 0.10, humidityWinter: 68, humiditySummer: 65, avgWind: 3.1 }),
+  "\u041C\u0430\u0434\u0440\u0438\u0434": buildMonthlyClimate({ city: "\u041C\u0430\u0434\u0440\u0438\u0434", region: "\u0418\u0441\u043F\u0430\u043D\u0438\u044F", lat: 40.42, lon: -3.70, elevationM: 650, tSummerDay: 32.5, tSummerNight: 18.5, tWinterDay: 10.0, tWinterNight: 2.5, precipWinter: 0.18, precipSummer: 0.05, humidityWinter: 68, humiditySummer: 38, avgWind: 2.7 }),
+  "\u0424\u0430\u0440\u0443": buildMonthlyClimate({ city: "\u0424\u0430\u0440\u0443", region: "\u041F\u043E\u0440\u0442\u0443\u0433\u0430\u043B\u0438\u044F \u00B7 \u0410\u043B\u0433\u0430\u0440\u0432\u0435", lat: 37.02, lon: -7.93, elevationM: 15, tSummerDay: 29.0, tSummerNight: 19.5, tWinterDay: 16.2, tWinterNight: 8.5, precipWinter: 0.22, precipSummer: 0.02, humidityWinter: 72, humiditySummer: 58, avgWind: 3.7 }),
+  "\u041B\u0438\u0441\u0441\u0430\u0431\u043E\u043D": buildMonthlyClimate({ city: "\u041B\u0438\u0441\u0441\u0430\u0431\u043E\u043D", region: "\u041F\u043E\u0440\u0442\u0443\u0433\u0430\u043B\u0438\u044F", lat: 38.72, lon: -9.14, elevationM: 40, tSummerDay: 28.0, tSummerNight: 18.5, tWinterDay: 14.8, tWinterNight: 8.5, precipWinter: 0.28, precipSummer: 0.03, humidityWinter: 76, humiditySummer: 60, avgWind: 4.0 }),
+
+  // Альпы и Европа (летние сборы и турниры)
+  "\u0417\u0435\u0435\u0444\u0435\u043B\u044C\u0434": buildMonthlyClimate({ city: "\u0417\u0435\u0435\u0444\u0435\u043B\u044C\u0434", region: "\u0410\u0432\u0441\u0442\u0440\u0438\u044F \u00B7 \u0422\u0438\u0440\u043E\u043B\u044C\u0441\u043A\u0438\u0435 \u0410\u043B\u044C\u043F\u044B", lat: 47.33, lon: 11.19, elevationM: 1180, tSummerDay: 20.0, tSummerNight: 9.5, tWinterDay: -1.5, tWinterNight: -8.5, rainProb: 0.30, humidityWinter: 78, humiditySummer: 66, avgWind: 2.5 }),
+  "\u0411\u0430\u0434-\u0422\u0430\u0446\u043C\u0430\u043D\u0441\u0434\u043E\u0440\u0444": buildMonthlyClimate({ city: "\u0411\u0430\u0434-\u0422\u0430\u0446\u043C\u0430\u043D\u0441\u0434\u043E\u0440\u0444", region: "\u0410\u0432\u0441\u0442\u0440\u0438\u044F \u00B7 \u0411\u0443\u0440\u0433\u0435\u043D\u043B\u0430\u043D\u0434", lat: 47.33, lon: 16.23, elevationM: 350, tSummerDay: 25.0, tSummerNight: 14.0, tWinterDay: 2.2, tWinterNight: -4.0, rainProb: 0.24, humidityWinter: 78, humiditySummer: 64, avgWind: 2.8 }),
+  "\u0411\u0430\u0434-\u0420\u0430\u0433\u0430\u0446": buildMonthlyClimate({ city: "\u0411\u0430\u0434-\u0420\u0430\u0433\u0430\u0446", region: "\u0428\u0432\u0435\u0439\u0446\u0430\u0440\u0438\u044F \u00B7 \u0410\u043B\u044C\u043F\u044B", lat: 47.00, lon: 9.50, elevationM: 520, tSummerDay: 24.0, tSummerNight: 13.0, tWinterDay: 3.0, tWinterNight: -3.0, rainProb: 0.26, humidityWinter: 78, humiditySummer: 66, avgWind: 2.4 }),
+  "\u041F\u0438\u043D\u0446\u043E\u043B\u043E": buildMonthlyClimate({ city: "\u041F\u0438\u043D\u0446\u043E\u043B\u043E", region: "\u0418\u0442\u0430\u043B\u0438\u044F \u00B7 \u0414\u043E\u043B\u043E\u043C\u0438\u0442\u043E\u0432\u044B \u0410\u043B\u044C\u043F\u044B", lat: 46.16, lon: 10.76, elevationM: 800, tSummerDay: 22.0, tSummerNight: 11.0, tWinterDay: 1.5, tWinterNight: -5.8, rainProb: 0.26, humidityWinter: 75, humiditySummer: 65, avgWind: 2.3 }),
+  "\u0421\u0442\u0430\u0440\u0430-\u041F\u0430\u0437\u043E\u0432\u0430": buildMonthlyClimate({ city: "\u0421\u0442\u0430\u0440\u0430-\u041F\u0430\u0437\u043E\u0432\u0430", region: "\u0421\u0435\u0440\u0431\u0438\u044F", lat: 44.98, lon: 20.16, elevationM: 85, tSummerDay: 28.2, tSummerNight: 16.5, tWinterDay: 4.2, tWinterNight: -2.0, rainProb: 0.22, humidityWinter: 78, humiditySummer: 60, avgWind: 3.1 }),
+  "\u0411\u0435\u043B\u0433\u0440\u0430\u0434": buildMonthlyClimate({ city: "\u0411\u0435\u043B\u0433\u0440\u0430\u0434", region: "\u0421\u0435\u0440\u0431\u0438\u044F", lat: 44.82, lon: 20.46, elevationM: 120, tSummerDay: 28.5, tSummerNight: 17.0, tWinterDay: 4.5, tWinterNight: -1.5, rainProb: 0.22, humidityWinter: 78, humiditySummer: 60, avgWind: 3.1 }),
+  "\u0412\u0435\u043D\u0430": buildMonthlyClimate({ city: "\u0412\u0435\u043D\u0430", region: "\u0410\u0432\u0441\u0442\u0440\u0438\u044F", lat: 48.21, lon: 16.37, elevationM: 170, tSummerDay: 26.5, tSummerNight: 16.0, tWinterDay: 3.2, tWinterNight: -2.0, rainProb: 0.23, humidityWinter: 76, humiditySummer: 60, avgWind: 3.6 }),
+  "\u041C\u044E\u043D\u0445\u0435\u043D": buildMonthlyClimate({ city: "\u041C\u044E\u043D\u0445\u0435\u043D", region: "\u0413\u0435\u0440\u043C\u0430\u043D\u0438\u044F", lat: 48.14, lon: 11.58, elevationM: 520, tSummerDay: 24.5, tSummerNight: 14.0, tWinterDay: 2.8, tWinterNight: -3.2, rainProb: 0.27, humidityWinter: 78, humiditySummer: 64, avgWind: 3.0 }),
+  "\u041C\u0438\u043B\u0430\u043D": buildMonthlyClimate({ city: "\u041C\u0438\u043B\u0430\u043D", region: "\u0418\u0442\u0430\u043B\u0438\u044F", lat: 45.46, lon: 9.19, elevationM: 120, tSummerDay: 29.5, tSummerNight: 19.0, tWinterDay: 6.5, tWinterNight: 0.0, rainProb: 0.22, humidityWinter: 78, humiditySummer: 62, avgWind: 2.1 }),
+  "\u0420\u0438\u043C": buildMonthlyClimate({ city: "\u0420\u0438\u043C", region: "\u0418\u0442\u0430\u043B\u0438\u044F", lat: 41.90, lon: 12.50, elevationM: 35, tSummerDay: 31.0, tSummerNight: 20.0, tWinterDay: 12.5, tWinterNight: 4.5, precipWinter: 0.24, precipSummer: 0.05, humidityWinter: 74, humiditySummer: 56, avgWind: 2.8 }),
+  "\u041F\u0430\u0440\u0438\u0436": buildMonthlyClimate({ city: "\u041F\u0430\u0440\u0438\u0436", region: "\u0424\u0440\u0430\u043D\u0446\u0438\u044F", lat: 48.86, lon: 2.35, elevationM: 40, tSummerDay: 25.5, tSummerNight: 16.0, tWinterDay: 7.2, tWinterNight: 2.5, rainProb: 0.28, humidityWinter: 80, humiditySummer: 64, avgWind: 3.2 }),
+  "\u041B\u043E\u043D\u0434\u043E\u043D": buildMonthlyClimate({ city: "\u041B\u043E\u043D\u0434\u043E\u043D", region: "\u0410\u043D\u0433\u043B\u0438\u044F", lat: 51.51, lon: -0.13, elevationM: 25, tSummerDay: 23.0, tSummerNight: 14.5, tWinterDay: 8.0, tWinterNight: 3.0, rainProb: 0.34, humidityWinter: 82, humiditySummer: 66, avgWind: 3.8 }),
+
+  // СНГ и Кавказ
+  "\u0415\u0440\u0435\u0432\u0430\u043D": buildMonthlyClimate({ city: "\u0415\u0440\u0435\u0432\u0430\u043D", region: "\u0410\u0440\u043C\u0435\u043D\u0438\u044F \u00B7 \u041A\u0430\u0432\u043A\u0430\u0437", lat: 40.18, lon: 44.51, elevationM: 1000, tSummerDay: 32.5, tSummerNight: 18.0, tWinterDay: 1.5, tWinterNight: -6.0, precipWinter: 0.18, precipSummer: 0.08, humidityWinter: 72, humiditySummer: 44, avgWind: 2.4 }),
+  "\u0411\u0430\u043A\u0443": buildMonthlyClimate({ city: "\u0411\u0430\u043A\u0443", region: "\u0410\u0437\u0435\u0440\u0431\u0430\u0439\u0434\u0436\u0430\u043D", lat: 40.41, lon: 49.87, elevationM: 10, tSummerDay: 31.0, tSummerNight: 22.0, tWinterDay: 7.5, tWinterNight: 2.5, precipWinter: 0.16, precipSummer: 0.04, humidityWinter: 74, humiditySummer: 56, avgWind: 5.5 }),
+  "\u0422\u0431\u0438\u043B\u0438\u0441\u0438": buildMonthlyClimate({ city: "\u0422\u0431\u0438\u043B\u0438\u0441\u0438", region: "\u0413\u0440\u0443\u0437\u0438\u044F", lat: 41.72, lon: 44.78, elevationM: 450, tSummerDay: 31.0, tSummerNight: 19.0, tWinterDay: 6.0, tWinterNight: -1.0, precipWinter: 0.16, precipSummer: 0.14, humidityWinter: 68, humiditySummer: 54, avgWind: 3.0 }),
+  "\u0422\u0430\u0448\u043A\u0435\u043D\u0442": buildMonthlyClimate({ city: "\u0422\u0430\u0448\u043A\u0435\u043D\u0442", region: "\u0423\u0437\u0431\u0435\u043A\u0438\u0441\u0442\u0430\u043D", lat: 41.30, lon: 69.24, elevationM: 455, tSummerDay: 35.5, tSummerNight: 20.0, tWinterDay: 6.5, tWinterNight: -1.5, precipWinter: 0.22, precipSummer: 0.03, humidityWinter: 68, humiditySummer: 38, avgWind: 2.4 }),
+  "\u0410\u043B\u043C\u0430\u0442\u044B": buildMonthlyClimate({ city: "\u0410\u043B\u043C\u0430\u0442\u044B", region: "\u041A\u0430\u0437\u0430\u0445\u0441\u0442\u0430\u043D", lat: 43.24, lon: 76.95, elevationM: 800, tSummerDay: 30.0, tSummerNight: 17.5, tWinterDay: 0.5, tWinterNight: -8.0, precipWinter: 0.18, precipSummer: 0.14, humidityWinter: 72, humiditySummer: 44, avgWind: 2.1 }),
+  "\u041C\u0438\u043D\u0441\u043A": buildMonthlyClimate({ city: "\u041C\u0438\u043D\u0441\u043A", region: "\u0411\u0435\u043B\u0430\u0440\u0443\u0441\u044C", lat: 53.90, lon: 27.56, elevationM: 220, tSummerDay: 23.5, tSummerNight: 13.8, tWinterDay: -2.8, tWinterNight: -7.5, rainProb: 0.28, avgWind: 3.4 }),
+
+  // Дальние мировые направления (Азия, США, Южное полушарие)
+  "\u0422\u043E\u043A\u0438\u043E": buildMonthlyClimate({ city: "\u0422\u043E\u043A\u0438\u043E", region: "\u042F\u043F\u043E\u043D\u0438\u044F", lat: 35.68, lon: 139.69, elevationM: 40, tSummerDay: 30.5, tSummerNight: 23.5, tWinterDay: 10.0, tWinterNight: 2.5, precipWinter: 0.14, precipSummer: 0.30, humidityWinter: 54, humiditySummer: 76, avgWind: 3.5 }),
+  "\u041E\u043A\u0438\u043D\u0430\u0432\u0430": buildMonthlyClimate({ city: "\u041E\u043A\u0438\u043D\u0430\u0432\u0430", region: "\u042F\u043F\u043E\u043D\u0438\u044F \u00B7 \u0422\u0438\u0445\u043E\u043E\u043A\u0435\u0430\u043D\u0441\u043A\u0438\u0439 \u043E\u0441\u0442\u0440\u043E\u0432", lat: 26.21, lon: 127.68, elevationM: 20, tSummerDay: 32.0, tSummerNight: 26.5, tWinterDay: 19.5, tWinterNight: 14.5, rainProb: 0.28, humidityWinter: 68, humiditySummer: 78, avgWind: 4.5 }),
+  "\u0421\u0435\u0443\u043B": buildMonthlyClimate({ city: "\u0421\u0435\u0443\u043B", region: "\u042E\u0436\u043D\u0430\u044F \u041A\u043E\u0440\u0435\u044F", lat: 37.57, lon: 126.98, elevationM: 40, tSummerDay: 29.5, tSummerNight: 21.8, tWinterDay: 1.5, tWinterNight: -6.0, precipWinter: 0.12, precipSummer: 0.38, humidityWinter: 56, humiditySummer: 76, avgWind: 2.7 }),
+  "\u041F\u0435\u043A\u0438\u043D": buildMonthlyClimate({ city: "\u041F\u0435\u043A\u0438\u043D", region: "\u041A\u0438\u0442\u0430\u0439", lat: 39.90, lon: 116.41, elevationM: 45, tSummerDay: 31.0, tSummerNight: 21.5, tWinterDay: 2.0, tWinterNight: -7.5, precipWinter: 0.06, precipSummer: 0.30, humidityWinter: 44, humiditySummer: 68, avgWind: 2.9 }),
+  "\u0411\u0430\u043D\u0433\u043A\u043E\u043A": buildMonthlyClimate({ city: "\u0411\u0430\u043D\u0433\u043A\u043E\u043A", region: "\u0422\u0430\u0438\u043B\u0430\u043D\u0434", lat: 13.76, lon: 100.50, elevationM: 5, tSummerDay: 33.5, tSummerNight: 26.0, tWinterDay: 32.0, tWinterNight: 23.0, precipWinter: 0.08, precipSummer: 0.38, humidityWinter: 64, humiditySummer: 76, avgWind: 2.4 }),
+  "\u041E\u0440\u043B\u0430\u043D\u0434\u043E": buildMonthlyClimate({ city: "\u041E\u0440\u043B\u0430\u043D\u0434\u043E", region: "\u0421\u0428\u0410 \u00B7 \u0424\u043B\u043E\u0440\u0438\u0434\u0430", lat: 28.54, lon: -81.38, elevationM: 30, tSummerDay: 33.0, tSummerNight: 24.0, tWinterDay: 21.5, tWinterNight: 10.5, precipWinter: 0.15, precipSummer: 0.42, humidityWinter: 68, humiditySummer: 78, avgWind: 3.1 }),
+  "\u0420\u0438\u043E-\u0434\u0435-\u0416\u0430\u043D\u0435\u0439\u0440\u043E": buildMonthlyClimate({ city: "\u0420\u0438\u043E-\u0434\u0435-\u0416\u0430\u043D\u0435\u0439\u0440\u043E", region: "\u0411\u0440\u0430\u0437\u0438\u043B\u0438\u044F (\u042E\u0436\u043D\u043E\u0435 \u043F\u043E\u043B\u0443\u0448\u0430\u0440\u0438\u0435)", lat: -22.91, lon: -43.17, elevationM: 15, tSummerDay: 30.5, tSummerNight: 24.0, tWinterDay: 25.0, tWinterNight: 18.0, precipWinter: 0.16, precipSummer: 0.34, humidityWinter: 72, humiditySummer: 78, avgWind: 3.2 }),
+  "\u0411\u0443\u044D\u043D\u043E\u0441-\u0410\u0439\u0440\u0435\u0441": buildMonthlyClimate({ city: "\u0411\u0443\u044D\u043D\u043E\u0441-\u0410\u0439\u0440\u0435\u0441", region: "\u0410\u0440\u0433\u0435\u043D\u0442\u0438\u043D\u0430 (\u042E\u0436\u043D\u043E\u0435 \u043F\u043E\u043B\u0443\u0448\u0430\u0440\u0438\u0435)", lat: -34.60, lon: -58.38, elevationM: 25, tSummerDay: 29.5, tSummerNight: 20.0, tWinterDay: 15.0, tWinterNight: 7.5, rainProb: 0.22, humidityWinter: 76, humiditySummer: 66, avgWind: 3.8 }),
+  "\u041A\u0435\u0439\u043F\u0442\u0430\u0443\u043D": buildMonthlyClimate({ city: "\u041A\u0435\u0439\u043F\u0442\u0430\u0443\u043D", region: "\u042E\u0410\u0420 (\u042E\u0436\u043D\u043E\u0435 \u043F\u043E\u043B\u0443\u0448\u0430\u0440\u0438\u0435)", lat: -33.92, lon: 18.42, elevationM: 25, tSummerDay: 26.5, tSummerNight: 16.5, tWinterDay: 17.5, tWinterNight: 8.5, precipWinter: 0.28, precipSummer: 0.06, humidityWinter: 78, humiditySummer: 66, avgWind: 4.5 }),
+  "\u0421\u0438\u0434\u043D\u0435\u0439": buildMonthlyClimate({ city: "\u0421\u0438\u0434\u043D\u0435\u0439", region: "\u0410\u0432\u0441\u0442\u0440\u0430\u043B\u0438\u044F (\u042E\u0436\u043D\u043E\u0435 \u043F\u043E\u043B\u0443\u0448\u0430\u0440\u0438\u0435)", lat: -33.87, lon: 151.21, elevationM: 20, tSummerDay: 27.0, tSummerNight: 19.0, tWinterDay: 17.5, tWinterNight: 8.5, rainProb: 0.24, humidityWinter: 64, humiditySummer: 68, avgWind: 3.8 })
 };
 var ALL_TEAMS_GEO = {
   "\u0417\u0435\u043D\u0438\u0442": { lat: 59.972, lon: 30.221, city: "\u0421\u0430\u043D\u043A\u0442-\u041F\u0435\u0442\u0435\u0440\u0431\u0443\u0440\u0433" },
@@ -7389,31 +7496,63 @@ function normalizeCityClimate(raw: any, cityName: string) {
 function getOrCreateCityClimate(cityInput: string) {
   const city = String(cityInput || "\u041C\u043E\u0441\u043A\u0432\u0430").trim() || "\u041C\u043E\u0441\u043A\u0432\u0430";
   const lower = city.toLowerCase();
+  const fbDirect = CLIMATE_DATA[city] || Object.entries(CLIMATE_DATA).find(([k]) => k.toLowerCase() === lower)?.[1] || null;
   const climates = db?.cityClimates;
   if (climates && typeof climates === "object") {
-    const direct = normalizeCityClimate(climates[city], city);
-    if (direct) return direct;
-    for (const [k, v] of Object.entries(climates)) {
-      if (k.toLowerCase() === lower) {
-        const found = normalizeCityClimate(v, k);
-        if (found) return found;
+    const direct = normalizeCityClimate(climates[city], city)
+      || (() => {
+        for (const [k, v] of Object.entries(climates)) {
+          if (k.toLowerCase() === lower) {
+            const found = normalizeCityClimate(v, k);
+            if (found) return found;
+          }
+        }
+        return null;
+      })();
+    if (direct) {
+      const isPlaceholderMoscow = (Number(direct.lat) === 55.75 && Number(direct.lon) === 37.62) || (Number(direct.lat) === 55 && Number(direct.lon) === 45);
+      if (fbDirect && isPlaceholderMoscow && lower !== "\u043C\u043E\u0441\u043A\u0432\u0430" && lower !== "moscow") {
+        return fbDirect;
       }
+      return direct;
     }
   }
-  const fbDirect = CLIMATE_DATA[city];
   if (fbDirect) return fbDirect;
-  for (const [k, v] of Object.entries(CLIMATE_DATA)) {
-    if (k.toLowerCase() === lower) return v;
-  }
+
   const geoTeam = (db?.teams || []).find((t: any) => String(t?.city || "").trim().toLowerCase() === lower && t.lat != null);
   const geoStatic = Object.values(ALL_TEAMS_GEO).find((g) => g.city.toLowerCase() === lower);
-  const lat = Number(geoTeam?.lat ?? geoStatic?.lat ?? 55.75);
-  const lon = Number(geoTeam?.lon ?? geoStatic?.lon ?? 37.62);
-  const continentality = clampNum((lon - 30) * 0.14, -1.5, 9);
-  const latShift = (55.75 - lat) * 0.55;
-  const tSummerDay = round1(clampNum(24.3 + latShift * 0.85, 13, 33));
-  const tWinterDay = round1(clampNum(-4.0 + latShift * 0.9 - continentality, -22, 11));
-  return buildMonthlyClimate({ city, lat, lon, tSummerDay, tWinterDay, rainProb: 0.24 });
+  const geoStadium = (db?.stadiums || []).find((s: any) => String(s?.city || "").trim().toLowerCase() === lower && s.lat != null && s.lon != null);
+  const geoTrn = (db?.tournaments || []).find((t: any) => String(t?.city || "").trim().toLowerCase() === lower && t.country);
+  let geoWorld: any = null;
+  if (!geoTeam && !geoStatic && !geoStadium) {
+    try {
+      const wLoc = resolveWorldLocation({ city, country: geoTrn?.country || "" });
+      if (wLoc && (geoTrn?.country || !wLoc.isCustomPlace || wLoc.country !== "\u0420\u043E\u0441\u0441\u0438\u044F")) {
+        geoWorld = wLoc;
+      }
+    } catch {}
+  }
+  const lat = Number(geoTeam?.lat ?? geoStatic?.lat ?? geoStadium?.lat ?? geoWorld?.lat ?? 55.75);
+  const lon = Number(geoTeam?.lon ?? geoStatic?.lon ?? geoStadium?.lon ?? geoWorld?.lon ?? 37.62);
+  const absLat = Math.abs(lat);
+  let tSummerDay: number;
+  let tWinterDay: number;
+  let rainProb = 0.24;
+  if (absLat <= 28) {
+    tSummerDay = round1(clampNum(38 - absLat * 0.15, 29, 41));
+    tWinterDay = round1(clampNum(29 - absLat * 0.25, 19, 28));
+    rainProb = (lon >= 30 && lon <= 65 && lat >= 15) ? 0.04 : 0.24;
+  } else if (absLat <= 39) {
+    tSummerDay = round1(clampNum(34 - (absLat - 28) * 0.35, 26, 36));
+    tWinterDay = round1(clampNum(20 - (absLat - 28) * 0.45, 11, 21));
+    rainProb = 0.18;
+  } else {
+    const continentality = clampNum((lon - 30) * 0.14, -1.5, 9);
+    const latShift = (55.75 - absLat) * 0.55;
+    tSummerDay = round1(clampNum(24.3 + latShift * 0.85, 13, 33));
+    tWinterDay = round1(clampNum(-4.0 + latShift * 0.9 - continentality, -22, 12));
+  }
+  return buildMonthlyClimate({ city, region: geoWorld?.region, lat, lon, tSummerDay, tWinterDay, rainProb });
 }
 function hashWeatherSeed(str: string) {
   let h = 2166136261;
@@ -7683,7 +7822,9 @@ async function resolveCityCoords(cityInput: string) {
     geoCoordCache.set(lower, res);
     return res;
   }
-  if (climateMatch && climateMatch.lat != null && climateMatch.lon != null && !(climateMatch.lat === 55 && climateMatch.lon === 45)) {
+  const isPlaceholderCoords = (c: any) => (Number(c.lat) === 55 && Number(c.lon) === 45)
+    || (Number(c.lat) === 55.75 && Number(c.lon) === 37.62 && lower !== "\u043C\u043E\u0441\u043A\u0432\u0430" && lower !== "moscow");
+  if (climateMatch && climateMatch.lat != null && climateMatch.lon != null && !isPlaceholderCoords(climateMatch)) {
     const res = { lat: Number(climateMatch.lat), lon: Number(climateMatch.lon), elevationM: Number(climateMatch.elevationM ?? 120) };
     geoCoordCache.set(lower, res);
     return res;
@@ -13401,9 +13542,27 @@ function load() {
       if (norm) db.cityClimates[k] = norm;
     }
   }
+  const climateNeedsSync = !db.settings?.campTournamentClimateV2 || Object.keys(CLIMATE_DATA).some((cName) => !db.cityClimates[cName]);
+  if (climateNeedsSync) {
+    for (const [cName, cVal] of Object.entries(CLIMATE_DATA)) {
+      const prev = db.cityClimates[cName];
+      const prevIsPlaceholder = !prev || (Number(prev.lat) === 55 && Number(prev.lon) === 45) || (Number(prev.lat) === 55.75 && Number(prev.lon) === 37.62 && cName !== "\u041C\u043E\u0441\u043A\u0432\u0430");
+      if (!db.settings?.campTournamentClimateV2 || prevIsPlaceholder || !prev) {
+        db.cityClimates[cName] = cVal;
+      }
+    }
+  }
   if (!db.dailyWeather) db.dailyWeather = {};
   for (const [k, v] of Object.entries(db.dailyWeather)) {
     if (!isValidRichWeather(v)) delete db.dailyWeather[k];
+  }
+  if (!db.settings?.campTournamentClimateV2) {
+    for (const [dwKey, dwVal] of Object.entries(db.dailyWeather)) {
+      const dwCity = String((dwVal as any)?.city || dwKey.split("_")[0] || "").trim();
+      if (dwCity && (CLIMATE_DATA[dwCity] || (dwVal as any)?.isStatistical)) {
+        delete db.dailyWeather[dwKey];
+      }
+    }
   }
   for (const t of db.teams || []) {
     const geo = ALL_TEAMS_GEO[t.name];
@@ -13421,11 +13580,30 @@ function load() {
       db.cityClimates[t.city] = getOrCreateCityClimate(t.city);
     }
   }
+  for (const trn of db.tournaments || []) {
+    if (trn?.city && !db.cityClimates[trn.city]) {
+      db.cityClimates[trn.city] = getOrCreateCityClimate(trn.city);
+    }
+  }
   if (!db.foreignOffers) db.foreignOffers = [];
   for (const f of db.fixtures || []) {
-    if (!f.weather || !isValidRichWeather(f.weatherDetails)) {
+    const needRefreshForClimate = !db.settings?.campTournamentClimateV2 && f.status === "scheduled" && (f.neutralField || String(f.comp || "").startsWith("tournament_") || (f.city && CLIMATE_DATA[f.city]));
+    let needWarmCityDoneRepair = false;
+    if (!db.settings?.campTournamentClimateDoneRepairV1 && f.city && CLIMATE_DATA[f.city] && (f.neutralField || String(f.comp || "").startsWith("tournament_"))) {
+      const mIdx = Math.max(0, Math.min(11, (parseInt(String(f.gameDate || f.date || "").slice(5, 7), 10) || 1) - 1));
+      const cMin = CLIMATE_DATA[f.city]?.months?.[mIdx]?.tMin;
+      const curTemp = Number(f.weatherDetails?.temp);
+      if (Number.isFinite(cMin) && (!Number.isFinite(curTemp) || curTemp < cMin - 1)) {
+        needWarmCityDoneRepair = true;
+      }
+    }
+    if (!f.weather || !isValidRichWeather(f.weatherDetails) || needRefreshForClimate || needWarmCityDoneRepair) {
       assignFixtureWeather(f);
     }
+  }
+  if (db.settings) {
+    db.settings.campTournamentClimateV2 = true;
+    db.settings.campTournamentClimateDoneRepairV1 = true;
   }
   if (!db.settings.fnlRefPoolSeparated) {
     const defaultRefIds = new Set(DEFAULT_REFEREES.map((x) => x.id));
@@ -18148,7 +18326,8 @@ async function createPlayers(names, teamId, hint) {
 }
 var wcache = /* @__PURE__ */ new Map();
 async function weather(tm, date, time) {
-  const city = (tm?.city || "\u041C\u043E\u0441\u043A\u0432\u0430").trim();
+  const rawCity = typeof tm === "string" ? tm : (tm?.city || "\u041C\u043E\u0441\u043A\u0432\u0430");
+  const city = String(rawCity || "\u041C\u043E\u0441\u043A\u0432\u0430").trim() || "\u041C\u043E\u0441\u043A\u0432\u0430";
   const cleanTime = time || "17:00";
   const key = [city, date, cleanTime].join(":");
   if (wcache.has(key)) return wcache.get(key);
@@ -19754,7 +19933,8 @@ async function buildCtx(f) {
     ctx.stadium = (H?.stadium ? H.stadium + ", " : "") + (H?.city || "");
   }
   ctx.neutralField = isNeutral;
-  ctx.weather = await weather(H, f.date, f.time);
+  const matchWeatherCity = String(f.city || (isFinal && f.comp === "cup" ? "\u041C\u043E\u0441\u043A\u0432\u0430" : H?.city) || "\u041C\u043E\u0441\u043A\u0432\u0430").trim();
+  ctx.weather = await weather({ city: matchWeatherCity }, f.date, f.time);
   await ensureFixtureLogisticsAiImpact(getLogisticsCtx(), f, ctx.weather);
   const usedAcrossIntra = new Set<string>();
   for (const s of ["home", "away"] as const) {
@@ -48167,6 +48347,7 @@ function getCampsCtx(): CampsTournamentsContext {
     getStaffForTeam,
     isClubOwned,
     assignReferee,
+    assignFixtureWeather,
     addDays,
     shuffle,
     needClub,
